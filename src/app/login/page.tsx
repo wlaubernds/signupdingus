@@ -1,20 +1,66 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useActionState, useState } from "react";
-import { useSearchParams } from "next/navigation";
-import { login, signup, type AuthResult } from "./actions";
-
-const initialState: AuthResult = {};
+import { Suspense, useState, type FormEvent } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
 
 function LoginForm() {
+  const router = useRouter();
   const searchParams = useSearchParams();
-  const next = searchParams.get("next") ?? "/dashboard";
+  const rawNext = searchParams.get("next");
+  const next =
+    rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//")
+      ? rawNext
+      : "/dashboard";
   const [mode, setMode] = useState<"login" | "signup">("login");
-  const [state, formAction, pending] = useActionState(
-    mode === "login" ? login : signup,
-    initialState,
-  );
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setPending(true);
+    setError(null);
+    setMessage(null);
+
+    const formData = new FormData(e.currentTarget);
+    const email = String(formData.get("email") ?? "");
+    const password = String(formData.get("password") ?? "");
+    const supabase = createClient();
+
+    if (mode === "login") {
+      const { error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+      if (error) {
+        setError(error.message);
+        setPending(false);
+        return;
+      }
+      router.push(next);
+      router.refresh();
+      return;
+    }
+
+    const { data, error } = await supabase.auth.signUp({ email, password });
+    if (error) {
+      setError(error.message);
+      setPending(false);
+      return;
+    }
+
+    // If email confirmations are enabled, there is no session yet.
+    if (!data.session) {
+      setMessage("Check your email to confirm your account, then log in.");
+      setPending(false);
+      return;
+    }
+
+    router.push("/dashboard");
+    router.refresh();
+  }
 
   return (
     <div className="card w-full max-w-md p-8">
@@ -26,8 +72,7 @@ function LoginForm() {
         Volunteers don&apos;t need an account.
       </p>
 
-      <form action={formAction} className="mt-6 space-y-4">
-        <input type="hidden" name="next" value={next} />
+      <form onSubmit={handleSubmit} className="mt-6 space-y-4">
         <div>
           <label htmlFor="email" className="label">
             Email
@@ -56,14 +101,14 @@ function LoginForm() {
           />
         </div>
 
-        {state.error && (
+        {error && (
           <p className="text-sm text-red-600" role="alert">
-            {state.error}
+            {error}
           </p>
         )}
-        {state.message && (
+        {message && (
           <p className="text-sm text-emerald-700" role="status">
-            {state.message}
+            {message}
           </p>
         )}
 
@@ -78,7 +123,11 @@ function LoginForm() {
 
       <button
         type="button"
-        onClick={() => setMode(mode === "login" ? "signup" : "login")}
+        onClick={() => {
+          setMode(mode === "login" ? "signup" : "login");
+          setError(null);
+          setMessage(null);
+        }}
         className="mt-4 text-sm text-emerald-700 hover:underline cursor-pointer"
       >
         {mode === "login"
